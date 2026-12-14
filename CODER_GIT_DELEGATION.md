@@ -12,7 +12,12 @@ Pass through Coder's git delegation environment variables and mount the Coder bi
 
 ## Changes Made
 
-### 1. `setup-devel.yaml.jinja`
+### 1. `template/devel.yaml.jinja`, service `devel-setup` (git-aggregate)
+
+Upstream (v10) removed `setup-devel.yaml.jinja`: `invoke git-aggregate` now runs the
+`devel-setup` service, which extends `odoo` (so it inherits the environment below) but
+overrides its volumes, so the Coder binary is mounted there again. It also gets
+`ODOO_SH_REPOSITORY` and `ODOO_SH_BRANCH`, which `repos.yaml` uses.
 
 **Volume Mount:**
 ```yaml
@@ -33,7 +38,7 @@ GIT_COMMITTER_NAME: "${GIT_COMMITTER_NAME:-}"
 GIT_COMMITTER_EMAIL: "${GIT_COMMITTER_EMAIL:-}"
 ```
 
-### 2. `devel.yaml.jinja`
+### 2. `template/devel.yaml.jinja`, service `odoo`
 
 **Volume Mount:**
 ```yaml
