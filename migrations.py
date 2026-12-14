@@ -2,29 +2,12 @@
 
 This file is executed through invoke by copier when updating child projects.
 """
-import re
+
 import shutil
 from pathlib import Path
-from unittest import mock
 
 from invoke import task
 from invoke.util import yaml
-
-
-def _load_yaml(yaml_path):
-    """Load a yaml file."""
-    with open(yaml_path) as yaml_fd:
-        # HACK https://stackoverflow.com/a/44875714/1468388
-        # TODO Remove hack when https://github.com/pyinvoke/invoke/issues/708 is fixed
-        with mock.patch.object(
-            yaml.reader.Reader,
-            "NON_PRINTABLE",
-            re.compile(
-                "[^\x09\x0A\x0D\x20-\x7E\x85\xA0-"
-                "\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]"
-            ),
-        ):
-            return yaml.safe_load(yaml_fd)
 
 
 @task
@@ -101,7 +84,7 @@ def update_domains_structure(c, dst_path, answers_rel_path):
     - domains_test is a list of dicts
     """
     answers_path = Path(dst_path, answers_rel_path)
-    answers_yaml = _load_yaml(answers_path)
+    answers_yaml = yaml.safe_load(answers_path)
     # Update domains_prod
     domain_prod = answers_yaml.pop("domain_prod", None)
     domain_prod_alternatives = answers_yaml.pop("domain_prod_alternatives", None)
@@ -145,7 +128,7 @@ def update_no_license(c, dst_path, answers_rel_path):
     This migrates old answers to this new format.
     """
     answers_path = Path(dst_path, answers_rel_path)
-    answers_yaml = _load_yaml(answers_path)
+    answers_yaml = yaml.safe_load(answers_path)
     if (
         not answers_yaml.get("project_license")
         or answers_yaml.get("project_license") == "no_license"
@@ -172,7 +155,7 @@ def db_filter_prefix_default(c, dst_path, answers_rel_path):
     Update answers for projects that didn't change the default.
     """
     answers_path = Path(dst_path, answers_rel_path)
-    answers_yaml = _load_yaml(answers_path)
+    answers_yaml = yaml.safe_load(answers_path)
     postgres_dbname = answers_yaml.get("postgres_dbname")
     if answers_yaml.get("odoo_dbfilter") == ".*" and postgres_dbname:
         # Replace odoo_dbfilter value in answers file
@@ -193,3 +176,107 @@ def db_filter_prefix_default(c, dst_path, answers_rel_path):
                 'DB_FILTER: ".*"', f'DB_FILTER: "^{postgres_dbname}"'
             )
         )
+
+
+def get_old_proxy_data(compose_file_path: Path):
+    data = yaml.safe_load(compose_file_path.read_text())
+    services = data.get("services", {})
+    domains = set()
+    containers = set()
+    for service_name, service in services.items():
+        image = service.get("image", "")
+        if "tecnativa/docker-whitelist" not in image:
+            continue
+        containers.add(service_name)
+        networks = service.get("networks", {})
+        for net_conf in networks.values():
+            if not net_conf:
+                continue
+            aliases = net_conf.get("aliases", [])
+            for alias in aliases:
+                domains.add(alias)
+    return domains, containers
+
+
+def _add_new_items_to_list(dst_path, answers_rel_path, varname, items):
+    answers_path = Path(dst_path, answers_rel_path)
+    answers_data = yaml.safe_load(answers_path.read_text())
+    if varname not in answers_data:
+        answers_data[varname] = []
+    for item in items:
+        if item not in answers_data[varname]:
+            answers_data[varname].append(item)
+    answers_path.write_text(yaml.safe_dump(answers_data))
+
+
+@task
+def migrate_to_new_proxy(c, dst_path, answers_rel_path):
+    devel_compose = Path(dst_path, "devel.yaml")
+    test_compose = Path(dst_path, "test.yaml")
+    test_domains, test_containers = get_old_proxy_data(test_compose)
+    devel_domains, devel_containers = get_old_proxy_data(devel_compose)
+    _add_new_items_to_list(
+        dst_path, answers_rel_path, "whitelisted_hosts_test", test_domains
+    )
+    _add_new_items_to_list(
+        dst_path, answers_rel_path, "whitelisted_hosts_devel", devel_domains
+    )
+    devel_data = yaml.safe_load(devel_compose.read_text())
+    test_data = yaml.safe_load(test_compose.read_text())
+    devel_data["services"]["odoo"]["depends_on"] = [
+        item
+        for item in devel_data["services"]["odoo"]["depends_on"]
+        if item not in devel_containers
+    ]
+    test_data["services"]["odoo"]["depends_on"] = [
+        item
+        for item in test_data["services"]["odoo"]["depends_on"]
+        if item not in test_containers
+    ]
+    devel_compose.write_text(yaml.safe_dump(devel_data))
+    test_compose.write_text(yaml.safe_dump(test_data))
+
+
+@task
+def add_new_domains(
+    c, dst_path, answers_rel_path, version, varname="whitelisted_hosts_test"
+):
+    # We need to keep a list of new domains added per version to add them in upgrades
+    # TODO: Maybe fix this in copier
+    domains_version = {
+        "9.6.0": [
+            "accounts.google.com",
+            "api.openrouteservice.org",
+            "api.unsplash.com",
+            "apis.google.com",
+            "cdnjs.cloudflare.com",
+            "download.geonames.org",
+            "ec.europa.eu",
+            "fonts.cdnfonts.com",
+            "fonts.googleapis.com",
+            "fonts.gstatic.com",
+            "images.unsplash.com",
+            "iap-services.odoo.com",
+            "maps.googleapis.com",
+            "media-api.odoo.com",
+            "olg.api.odoo.com",
+            "www.google.com",
+            "www.googleapis.com",
+            "www.gravatar.com",
+            "undraw.co",
+            "updates.maxmind.com",
+            "www.ecb.europa.eu",
+            "www.xe.com",
+            "sis-t.redsys.es",
+            "prewww1.aeat.es",
+            "www2.agenciatributaria.gob.es",
+            "www.openstreetmap.org",
+            "nominatim.openstreetmap.org",
+            "www.bizkaia.eus",
+            "sii.araba.eus",
+            "vies.api.odoo.com",
+        ]
+    }
+    _add_new_items_to_list(
+        dst_path, answers_rel_path, varname, domains_version[version]
+    )

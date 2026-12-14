@@ -53,7 +53,7 @@ Install non-python apps with your distro's recommended package manager. The reco
 way to install Python CLI apps is [pipx](https://pipxproject.github.io/pipx/):
 
 ```bash
-python3 -m pip install --user pipx
+python3 -m pip install --break-system-packages --user pipx
 pipx install copier
 pipx install invoke
 pipx install pre-commit
@@ -65,7 +65,7 @@ pipx ensurepath
 Once you installed everything, you can now use Copier to copy this template:
 
 ```bash
-copier copy gh:Tecnativa/doodba-copier-template ~/path/to/your/subproject
+copier copy https://github.com/Tecnativa/doodba-copier-template ~/path/to/your/subproject
 ```
 
 Copier will ask you a lot of questions. Answer them to properly generate the template.

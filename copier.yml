@@ -1,29 +1,12 @@
 # Configure jinja2 defaults to make syntax highlighters lives easier
 _templates_suffix: .jinja
-
+_subdirectory: template
 # Other Copier configurations
 _min_copier_version: "9"
 _exclude:
-  - _macros
-  - _traefik*_labels.yml
-  - /.git
-  - /.github
-  - /.gitmodules
-  - /.vscode/launch.json
-  - /.vscode/settings.json
   - /**.pyc
   - /**.pyo
-  - /CONTRIBUTING.md
-  - /copier.yml
-  - /COPYING
-  - /docs
-  - /migrations.py
-  - /poetry.lock
-  - /pyproject.toml
-  - /scripts
-  - /tasks_downstream.py
-  - /tests
-  - /vendor
+  - tasks_downstream.py
 
 _skip_if_exists:
   - odoo/custom/dependencies/*.txt
@@ -94,12 +77,78 @@ _migrations:
         - db-filter-prefix-default
         - "{{ _copier_conf.dst_path }}"
         - "{{ _copier_conf.answers_file }}"
+  - version: v9.2.1
+    before:
+      - - invoke
+        - --search-root={{ _copier_conf.src_path }}
+        - --collection=migrations
+        - migrate-to-new-proxy
+        - "{{ _copier_conf.dst_path }}"
+        - "{{ _copier_conf.answers_file }}"
+  - version: v9.6.0
+    before:
+      - - invoke
+        - --search-root={{ _copier_conf.src_path }}
+        - --collection=migrations
+        - add-new-domains
+        - "{{ _copier_conf.dst_path }}"
+        - "{{ _copier_conf.answers_file }}"
+        - "9.6.0"
+        - "--varname=whitelisted_hosts_test"
+pg_per_odoo:
+  when: False
+  type: yaml
+  # Odoo 13 supports pg 9.6 but that version is not supported by the backup service
+  # and is necessary to be able to perform all tests
+  default:
+    7.0:
+      oldest: "9.6"
+      latest: "9.6"
+    8.0:
+      oldest: "9.6"
+      latest: "9.6"
+    9.0:
+      oldest: "9.6"
+      latest: "9.6"
+    10.0:
+      oldest: "9.6"
+      latest: "9.6"
+    11.0:
+      oldest: "9.6"
+      latest: "13"
+    12.0:
+      oldest: "9.6"
+      latest: "13"
+    13.0:
+      oldest: "10"
+      latest: "16"
+    14.0:
+      oldest: "10"
+      latest: "16"
+    15.0:
+      oldest: "10"
+      latest: "17"
+    16.0:
+      oldest: "12"
+      latest: "18"
+    17.0:
+      oldest: "12"
+      latest: "18"
+    18.0:
+      oldest: "12"
+      latest: "18"
+    19.0:
+      oldest: "13"
+      latest: "18"
+    20.0:
+      oldest: "16"
+      latest: "18"
 
 # Questions for the user
 odoo_version:
   help: On which odoo version is it based?
   type: float
-  default: 19.0
+  default: 20.0
   choices:
     - 7.0
     - 8.0
@@ -114,6 +163,7 @@ odoo_version:
     - 17.0
     - 18.0
     - 19.0
+    - 20.0
 
 odoo_proxy:
   default: traefik
@@ -137,6 +187,18 @@ traefik_version:
     v1.7: 1
     v2.4: 2
     v3.0: 3
+
+compose_version:
+  type: str
+  help: >-
+    Indicate the Docker Compose version.
+
+    Used to generate the Docker Compose files so that they are compatible with the
+    indicated version.
+  default: "{{ 'v1' if _copier_operation == 'update' else 'v2+'}}"
+  choices:
+    - v1
+    - v2+
 
 odoo_initial_lang:
   default: en_US
@@ -218,6 +280,14 @@ project_license:
     Odoo Enterprise Edition License v1.0: OEEL-1.0
     Odoo Proprietary License v1.0: OPL-1.0
 
+use_refurb:
+  default: false
+  type: bool
+  help:
+    Use refurb (https://github.com/dosisod/refurb) for refurbishing and modernizing
+    Python codebase.
+  when: "{{ odoo_version >= 13.0 }}"
+
 gitlab_url:
   type: str
   help: >-
@@ -229,160 +299,12 @@ gitlab_url:
 
     Example: `https://gitlab.com/Tecnativa/your-doodba-project`.
   default: ""
-
-domains_prod:
-  type: yaml
-  multiline: true
-  default: {}
-  placeholder: |
-    # Main domains, with TLS and cert resolved with "letsencrypt" resolver
-    - hosts:
-        - www.main.com
-        - shop.main.com
-
-    # Alternate domains that redirect to main ones
-    - hosts:
-        - main.com
-        - old.main.com
-      redirect_to: www.main.com
-    - hosts:
-        - www.shop.main.com
-        - old.shop.main.com
-      redirect_to: shop.main.com
-      redirect_permanent: True
-
-    # VPN-only domain, with self-signed certificate
-    - hosts:
-        - vpn.main.com
-      cert_resolver: true
-  help: |
-    Configure the production domains for this project.
-
-    The format is a list with these keys:
-
-    - hosts: The domain names. List of strings.
-    - path_prefixes: The path prefixes (if any) that will match this routing rule.
-      List of strings. Default: [].
-    - redirect_to: Apply a redirection to this other domain. By default, it will
-      be a 302 redirection, but it can be turned into a 301 redirection by enabling
-      the `redirect_permanent` option.
-      String. Default: null.
-    - redirect_permanent: Return 301 instead of 302 in a Traefik redirection, making it permanent.
-      Boolean. Default: False.
-    - cert_resolver: Traefik cert resolver name. String/Boolean. Default: "letsencrypt".
-      Set it to `true` to use a self-signed certificate. Set it to `false` to
-      disable TLS in those domains. If not `false`, it will force using HTTPS.
-    - entrypoints: List of entrypoint names to use when creating this rule. Default: [].
-      Leave empty to apply this rule on all available entrypoints. Those are defined
-      in your Traefik deployment.
-
-    See https://www.tecnativa.com/r/Anu for an example.
-
-    ⚠ Remember that you have to write one-line YAML, at least until Copier
-    supports multiline input
-
-    ⚠ Some advanced features are only available if you deploy with Traefik 2.
-
-    💡 The 1st host from the 1st domain that has no `path_prefixes` will be considered
-    the main one. In the example above, it'd be `www.main.com`.
-
-domains_test:
-  type: yaml
-  multiline: true
-  default: {}
-  placeholder: |
-    # Main domains, with TLS and cert resolved with "letsencrypt" resolver
-    - hosts:
-        - demo1.main.com
-        - demo2.main.com
-
-    # Alternate domains that redirect to main ones
-    - hosts:
-        - www.demo1.main.com
-        - old.demo1.main.com
-      redirect_to: demo1.main.com
-    - hosts:
-        - www.demo2.main.com
-        - old.demo2.main.com
-      redirect_to: demo2.main.com
-      redirect_permanent: True
-
-    # VPN-only domain, with self-signed certificate
-    - hosts:
-        - vpn.demo.main.com
-      cert_resolver: true
-  help: |
-    Configure the test domains for this project.
-
-    The format is the same as for `prod_domains`; a list with these keys:
-
-    - hosts: The domain names. List of strings.
-    - path_prefixes: The path prefixes (if any) that will match this routing rule.
-      List of strings. Default: [].
-    - redirect_to: Apply a redirection to this other domain. By default, it will be a
-      302 redirection, but it can be turned into a 301 redirection by enabling the
-      `redirect_permanent` option.
-      String. Default: null.
-    - redirect_permanent: Return 301 instead of 302 in a Traefik redirection, making it permanent.
-      Boolean. Default: False.
-    - cert_resolver: Traefik cert resolver name. String/Boolean. Default: "letsencrypt".
-      Set it to `true` to use a self-signed certificate. Set it to `false` to
-      disable TLS in those domains. If not `false`, it will force using HTTPS.
-    - entrypoints: List of entrypoint names to use when creating this rule. Default: [].
-      Leave empty to apply this rule on all available entrypoints. Those are defined
-      in your Traefik deployment.
-
-    See https://www.tecnativa.com/r/Y0v for an example.
-
-    ⚠ Remember that you have to write one-line YAML, at least until Copier
-    supports multiline input
-
-    ⚠ Some advanced features are only available if you deploy with Traefik 2.
-
-    💡 The 1st host from the 1st domain that has no `path_prefixes` will be considered
-    the main one. In the example above, it'd be `demo1.main.com`.
-
-paths_without_crawlers:
-  multiline: true
-  default:
-    - /web
-    - /website/info
-  help: >-
-    Tell me the list of paths which where you want to forbid crawlers.
-
-    Imagine you do not want your `/shop` and `/shop/**` pages to be indexed. Then put
-    here `[/shop]`.
-
-    ⚠️ It must be a list. And this is only supported if you deploy with Traefik.
-
-    💡 We will convert this to `Path` rules. Check valid syntax in
-    https://docs.traefik.io/routing/routers/#rule
-
-paths_with_crawlers:
-  multiline: true
-  default:
-    - /web/image/website
-  help: >-
-    Tell me the list of paths which where you want to allow crawlers and might get
-    blocked by the `paths_without_crawlers` setting.
-
-    💡 We will convert this to `Path` rules. Check valid syntax in
-    https://docs.traefik.io/routing/routers/#rule
-
-cidr_whitelist:
-  multiline: true
-  default: null
-  help: >-
-    If you need to whitelist certain CIDR to allow only them to access your Odoo
-    instance, set that here please.
-
-    ⚠️ It must be a list. And this is only supported if you deploy with Traefik 2+.
-
 postgres_version:
-  default: "17"
+  default: >-
+    {{ pg_per_odoo[odoo_version]['latest'] }}
   help: >-
     Which PostgreSQL version do you want to deploy? (Recommended: for new instances
-    always use the latest version. Version 9.6 has no backup support.)
+    always use the latest version.)
   choices:
     I will use an external PostgreSQL server: ""
     "9.6": "9.6"
@@ -394,15 +316,12 @@ postgres_version:
     "15": "15"
     "16": "16"
     "17": "17"
+    "18": "18"
   validator: >-
-    {% if postgres_version|int > 0 %} {% if (odoo_version >= 16.0 and
-    postgres_version|int < 12) or (odoo_version >= 14.0 and postgres_version|int < 10)
-    %}  The postgres version is too low for the selected Odoo version. {% elif
-    odoo_version <= 12.0 and postgres_version|int > 13 %}  The postgres version is too
-    high for the selected Odoo version. {% elif odoo_version <= 14.0 and
-    postgres_version|int > 16 %} The postgres version is too high for the selected Odoo
-    version. {% endif %} {% endif %}
-
+    {% if not (pg_per_odoo[odoo_version]['oldest'] | float <= (postgres_version | float)
+    <= pg_per_odoo[odoo_version]['latest']|float) %} Version must be between {{
+    pg_per_odoo[odoo_version]['oldest'] }} and {{ pg_per_odoo[odoo_version]['latest']
+    }}. {% endif %}
 postgres_username:
   type: str
   default: odoo
@@ -431,24 +350,43 @@ postgres_exposed:
   type: bool
   help: >-
     Do you want to expose database service?
-
+postgres_exposed_demo:
+  default: false
+  when: "{{ postgres_exposed }}"
+  type: bool
+  help: >-
+    Do you want to expose database service in the test environment?
+postgres_exposed_behind_traefik:
+  default: "{{ traefik_version == 3}}"
+  type: bool
+  when: "{{ postgres_exposed and traefik_version == 3}}"
+  help: >-
+    Use traefik to proxy requests to postgres server instead of exposing directly
 postgres_exposed_port:
   default: 5432
   type: int
-  when: &db_exposed "{{ postgres_exposed and traefik_version != 3 }}"
+  when: "{{ postgres_exposed and not postgres_exposed_behind_traefik }}"
   help: >-
     Indicate the port to connect to the database.
-
-postgres_cidr_whitelist:
-  multiline: true
-  default: null
-  when: *db_exposed
+postgres_exposed_port_demo:
+  default: 5433
+  type: int
+  when: "{{ postgres_exposed_demo and not postgres_exposed_behind_traefik }}"
   help: >-
-    If you need to whitelist certain CIDR to allow only them to access your Postgres
-    instance, set that here please.
-
-    ⚠️ It must be a list. And this is only supported if you deploy with Traefik 2+.
-
+    Indicate the port to connect to the database in the test environment.
+postgres_exposed_enable_password:
+  default: false
+  type: bool
+  when: "{{ postgres_exposed }}"
+  help: >-
+    Allow access via password to exposed postgres db
+postgres_exposed_tls_passthrough:
+  default: false
+  when: "{{ postgres_exposed and postgres_exposed_behind_traefik }}"
+  type: bool
+  help: >-
+    Enables TLS passthrough to the exposed postgres container, making it handle the TLS
+    certs & connection instead of traefik
 odoo_dbfilter:
   default: "^{{ postgres_dbname }}"
   type: str
@@ -594,6 +532,17 @@ backup_email_to:
     Where to send those backup reports?
   default: ""
 
+backup_smtp_report_success:
+  type: bool
+  when: *backup_present
+  help: >-
+    Keep a close eye on your backup jobs!
+
+    If enabled (default), backup jobs report via SMTP regardless of exit status.
+
+    Otherwise, backup jobs only report via SMTP if one or more jobs failed.
+  default: true
+
 backup_deletion:
   default: false
   type: bool
@@ -641,3 +590,316 @@ backup_passphrase:
     restore backups.
 
     Which will be your backups passphrase?
+backup_backend_password:
+  secret: true
+  type: str
+  default: example-backup-backend-password
+  when: *backup_present
+  help: >-
+    ⚠️ This password is critical for security, so keep it safe. You will need it to
+    restore backups.
+
+    This password is supported by most duplicity backends (like SFTP) which are password
+    capable. If your backend uses it, setting it here will safely store it in an
+    environment variable, that is more secure than setting it in the backend url.
+
+    Which will be your backups password?
+
+domains_prod:
+  type: yaml
+  multiline: true
+  default: {}
+  placeholder: |
+    # Main domains, with TLS and cert resolved with "letsencrypt" resolver
+    - hosts:
+        - www.main.com
+        - shop.main.com
+
+    # Alternate domains that redirect to main ones
+    - hosts:
+        - main.com
+        - old.main.com
+      redirect_to: www.main.com
+    - hosts:
+        - www.shop.main.com
+        - old.shop.main.com
+      redirect_to: shop.main.com
+      redirect_permanent: True
+
+    # VPN-only domain, with self-signed certificate
+    - hosts:
+        - vpn.main.com
+      cert_resolver: true
+  help: |
+    Configure the production domains for this project.
+
+    The format is a list with these keys:
+
+    - hosts: The domain names. List of strings.
+    - path_prefixes: The path prefixes (if any) that will match this routing rule.
+      List of strings. Default: [].
+    - redirect_to: Apply a redirection to this other domain. By default, it will
+      be a 302 redirection, but it can be turned into a 301 redirection by enabling
+      the `redirect_permanent` option.
+      String. Default: null.
+    - redirect_permanent: Return 301 instead of 302 in a Traefik redirection, making it permanent.
+      Boolean. Default: False.
+    - cert_resolver: Traefik cert resolver name. String/Boolean. Default: "letsencrypt".
+      Set it to `true` to use a self-signed certificate. Set it to `false` to
+      disable TLS in those domains. If not `false`, it will force using HTTPS.
+    - entrypoints: List of entrypoint names to use when creating this rule. Default: [].
+      Leave empty to apply this rule on all available entrypoints. Those are defined
+      in your Traefik deployment.
+
+    See https://www.tecnativa.com/r/Anu for an example.
+
+    ⚠ Remember that you have to write one-line YAML, at least until Copier
+    supports multiline input
+
+    ⚠ Some advanced features are only available if you deploy with Traefik 2.
+
+    💡 The 1st host from the 1st domain that has no `path_prefixes` will be considered
+    the main one. In the example above, it'd be `www.main.com`.
+
+domains_test:
+  type: yaml
+  multiline: true
+  default: {}
+  placeholder: |
+    # Main domains, with TLS and cert resolved with "letsencrypt" resolver
+    - hosts:
+        - demo1.main.com
+        - demo2.main.com
+
+    # Alternate domains that redirect to main ones
+    - hosts:
+        - www.demo1.main.com
+        - old.demo1.main.com
+      redirect_to: demo1.main.com
+    - hosts:
+        - www.demo2.main.com
+        - old.demo2.main.com
+      redirect_to: demo2.main.com
+      redirect_permanent: True
+
+    # VPN-only domain, with self-signed certificate
+    - hosts:
+        - vpn.demo.main.com
+      cert_resolver: true
+  help: |
+    Configure the test domains for this project.
+
+    The format is the same as for `prod_domains`; a list with these keys:
+
+    - hosts: The domain names. List of strings.
+    - path_prefixes: The path prefixes (if any) that will match this routing rule.
+      List of strings. Default: [].
+    - redirect_to: Apply a redirection to this other domain. By default, it will be a
+      302 redirection, but it can be turned into a 301 redirection by enabling the
+      `redirect_permanent` option.
+      String. Default: null.
+    - redirect_permanent: Return 301 instead of 302 in a Traefik redirection, making it permanent.
+      Boolean. Default: False.
+    - cert_resolver: Traefik cert resolver name. String/Boolean. Default: "letsencrypt".
+      Set it to `true` to use a self-signed certificate. Set it to `false` to
+      disable TLS in those domains. If not `false`, it will force using HTTPS.
+    - entrypoints: List of entrypoint names to use when creating this rule. Default: [].
+      Leave empty to apply this rule on all available entrypoints. Those are defined
+      in your Traefik deployment.
+
+    See https://www.tecnativa.com/r/Y0v for an example.
+
+    ⚠ Remember that you have to write one-line YAML, at least until Copier
+    supports multiline input
+
+    ⚠ Some advanced features are only available if you deploy with Traefik 2.
+
+    💡 The 1st host from the 1st domain that has no `path_prefixes` will be considered
+    the main one. In the example above, it'd be `demo1.main.com`.
+domains_migration:
+  type: yaml
+  multiline: true
+  default: {}
+  placeholder: |
+    # Main domains, with TLS and cert resolved with "letsencrypt" resolver
+    - hosts:
+        - demo1.main.com
+        - demo2.main.com
+
+    # Alternate domains that redirect to main ones
+    - hosts:
+        - www.demo1.main.com
+        - old.demo1.main.com
+      redirect_to: demo1.main.com
+    - hosts:
+        - www.demo2.main.com
+        - old.demo2.main.com
+      redirect_to: demo2.main.com
+      redirect_permanent: True
+
+    # VPN-only domain, with self-signed certificate
+    - hosts:
+        - vpn.demo.main.com
+      cert_resolver: true
+  help: |
+    Configure the migration domains for this project.
+
+    The format is the same as for `prod_domains`; a list with these keys:
+
+    - hosts: The domain names. List of strings.
+    - path_prefixes: The path prefixes (if any) that will match this routing rule.
+      List of strings. Default: [].
+    - redirect_to: Apply a redirection to this other domain. By default, it will be a
+      302 redirection, but it can be turned into a 301 redirection by enabling the
+      `redirect_permanent` option.
+      String. Default: null.
+    - redirect_permanent: Return 301 instead of 302 in a Traefik redirection, making it permanent.
+      Boolean. Default: False.
+    - cert_resolver: Traefik cert resolver name. String/Boolean. Default: "letsencrypt".
+      Set it to `true` to use a self-signed certificate. Set it to `false` to
+      disable TLS in those domains. If not `false`, it will force using HTTPS.
+    - entrypoints: List of entrypoint names to use when creating this rule. Default: [].
+      Leave empty to apply this rule on all available entrypoints. Those are defined
+      in your Traefik deployment.
+
+    See https://www.tecnativa.com/r/Y0v for an example.
+
+    ⚠ Remember that you have to write one-line YAML, at least until Copier
+    supports multiline input
+
+    ⚠ Some advanced features are only available if you deploy with Traefik 2.
+
+    💡 The 1st host from the 1st domain that has no `path_prefixes` will be considered
+    the main one. In the example above, it'd be `demo1.main.com`.
+whitelisted_hosts_test:
+  type: yaml
+  multiline: true
+  default:
+    - accounts.google.com
+    - api.openrouteservice.org
+    - api.unsplash.com
+    - apis.google.com
+    - cdnjs.cloudflare.com
+    - download.geonames.org
+    - ec.europa.eu
+    - fonts.cdnfonts.com
+    - fonts.googleapis.com
+    - fonts.gstatic.com
+    - images.unsplash.com
+    - iap-services.odoo.com
+    - maps.googleapis.com
+    - media-api.odoo.com
+    - olg.api.odoo.com
+    - www.google.com
+    - www.googleapis.com
+    - www.gravatar.com
+    - undraw.co
+    - updates.maxmind.com
+    - www.ecb.europa.eu # For OCA currency_rate_update module
+    - www.xe.com # For OCA currency_rate_update_xe module
+    - sis-t.redsys.es # For redsys tests
+    - prewww1.aeat.es # Required for SII
+    - www2.agenciatributaria.gob.es # Required for SII
+    - www.openstreetmap.org # Required for partner_external_map
+    - nominatim.openstreetmap.org # Required for partner_external_map
+    - www.bizkaia.eus # Required for l10n_es_aeat_sii_oca
+    - sii.araba.eus # Required for l10n_es_aeat_sii_oca
+    - vies.api.odoo.com # Required for base_vat
+  help: |
+    Extra external hosts to allow from **test/demo/migration** instances (optional).
+
+    Example:
+      - api.example.com
+      - example.com
+
+    If you provide one or more hostnames/IPs here, the template will inject the
+    docker-whitelist-gateway setup in `test.yaml`, so the Odoo container can only
+    resolve/reach those hosts (plus whatever is already reachable via your existing
+    `globalwhitelist_shared` network).
+
+    Leave empty (`[]`) to keep the current behavior (no additional egress).
+
+whitelisted_hosts_devel:
+  type: yaml
+  multiline: true
+  default:
+    - cdnjs.cloudflare.com
+    - fonts.googleapis.com
+    - fonts.gstatic.com
+    - www.google.com
+    - www.googleapis.com
+    - www.gravatar.com
+  placeholder: |
+    - api.example.com
+    - example.com
+  help: |
+    Extra external hosts to allow from **devel** environment (optional).
+
+    If you provide one or more hostnames/IPs here, the template will inject the
+    docker-whitelist-gateway setup in `devel.yaml`, so the Odoo container can only
+    resolve/reach those hosts.
+
+paths_without_crawlers:
+  type: yaml
+  multiline: true
+  default:
+    - /web
+    - /website/info
+  help: >-
+    Tell me the list of paths which where you want to forbid crawlers.
+
+    Imagine you do not want your `/shop` and `/shop/**` pages to be indexed. Then put
+    here `[/shop]`.
+
+    ⚠️ It must be a list. And this is only supported if you deploy with Traefik.
+
+    💡 We will convert this to `Path` rules. Check valid syntax in
+    https://docs.traefik.io/routing/routers/#rule
+
+paths_with_crawlers:
+  type: yaml
+  multiline: true
+  default:
+    - /web/image/website
+  help: >-
+    Tell me the list of paths which where you want to allow crawlers and might get
+    blocked by the `paths_without_crawlers` setting.
+
+    💡 We will convert this to `Path` rules. Check valid syntax in
+    https://docs.traefik.io/routing/routers/#rule
+
+cidr_whitelist:
+  type: yaml
+  multiline: true
+  default: []
+  help: >-
+    If you need to whitelist certain CIDR to allow only them to access your Odoo
+    instance, set that here please.
+
+    ⚠️ It must be a list. And this is only supported if you deploy with Traefik 2+.
+postgres_cidr_whitelist:
+  type: yaml
+  multiline: true
+  default: []
+  when: "{{ postgres_exposed and postgres_exposed_behind_traefik }}"
+  help: >-
+    If you need to whitelist certain CIDR to allow only them to access your Postgres
+    instance, set that here please.
+
+    ⚠️ It must be a list. And this is only supported if you deploy with Traefik 2+.
+postgres_exposed_databases:
+  type: yaml
+  default: ["prod"]
+  when: "{{ postgres_exposed }}"
+  help: >-
+    Set here the databases that should be accesible from WAN when postgres is exposed.
+
+    ⚠️ It must be a list.
+postgres_exposed_users:
+  type: yaml
+  default: ["readonly_user"]
+  when: "{{ postgres_exposed }}"
+  help: >-
+    Set here the users that should be able to access postgres from WAN when its exposed.
+
+    ⚠️ It must be a list.

@@ -1,0 +1,182 @@
+{%- import "macros/_macros.jinja" as macros -%}
+{%- set whitelisted_hosts = whitelisted_hosts_devel | default([]) -%}
+{% if compose_version == "v1" -%}
+version: "2.4"
+
+{% endif -%}
+services:
+  odoo_proxy:
+    image: ghcr.io/tecnativa/docker-whitelist:latest
+    depends_on:
+      - odoo
+    networks: &public
+      default:
+      public:
+    ports:
+      - "127.0.0.1:${PORT_PREFIX:-{{ macros.version_major(odoo_version) -}} }899:6899"
+      - "127.0.0.1:${PORT_PREFIX:-{{ macros.version_major(odoo_version) -}} }069:8069"
+      - "127.0.0.1:${PORT_PREFIX:-{{ macros.version_major(odoo_version) -}} }072:8072"
+    environment:
+      PORT: "6899 8069 8072"
+      TARGET: {{ 'gatekeeper' if whitelisted_hosts else 'odoo'}}
+
+  odoo:
+    extends:
+      file: common.yaml
+      service: odoo
+    build:
+      args:
+        # To aggregate in development, run the devel-setup service
+        AGGREGATE: "false"
+        # Export these variables to own files created by odoo in your filesystem
+        UID: "${UID:-1000}"
+        GID: "${GID:-1000}"
+        # No need for this in development
+        PIP_INSTALL_ODOO: "false"
+        CLEAN: "false"
+        COMPILE: "false"
+    environment:
+      DOODBA_ENVIRONMENT: "${DOODBA_ENVIRONMENT-devel}"
+      INITIAL_LANG: "{{ odoo_initial_lang }}"
+      LIST_DB: "true"
+      DEBUGPY_ENABLE: "${DOODBA_DEBUGPY_ENABLE:-0}"
+      PGDATABASE: &dbname devel
+      PYDEVD_RESOLVE_SYMLINKS: 1
+      PYTHONDONTWRITEBYTECODE: 1
+      PYTHONOPTIMIZE: ""
+      PYTHONPATH: /opt/odoo/custom/src/odoo
+      SMTP_PORT: "1025"
+      {%- if whitelisted_hosts %}
+      WDB_SOCKET_SERVER: "wdb_internal"
+      {%- endif %}
+      WDB_WEB_PORT: "${PORT_PREFIX:-{{ macros.version_major(odoo_version) -}} }984"
+      # To avoid installing demo data export DOODBA_WITHOUT_DEMO=all
+      WITHOUT_DEMO: "${DOODBA_WITHOUT_DEMO-false}"
+      # Coder git delegation for authenticated repositories
+      CODER_AGENT_URL: "${CODER_AGENT_URL:-}"
+      CODER_AGENT_TOKEN: "${CODER_AGENT_TOKEN:-}"
+      GIT_SSH_COMMAND: "${GIT_SSH_COMMAND:-}"
+      GIT_ASKPASS: "${GIT_ASKPASS:-}"
+      GIT_AUTHOR_NAME: "${GIT_AUTHOR_NAME:-}"
+      GIT_AUTHOR_EMAIL: "${GIT_AUTHOR_EMAIL:-}"
+      GIT_COMMITTER_NAME: "${GIT_COMMITTER_NAME:-}"
+      GIT_COMMITTER_EMAIL: "${GIT_COMMITTER_EMAIL:-}"
+    volumes:
+      - ./odoo/custom:/opt/odoo/custom:ro,z
+      - ./odoo/auto:/opt/odoo/auto:rw,z
+      - ${CODER_BINARY:-/usr/bin/env}:${CODER_BINARY:-/usr/bin/env}:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      smtp:
+        condition: service_started
+      wdb:
+        condition: service_started
+    {%- if whitelisted_hosts %}
+      gatekeeper:
+        condition: service_healthy
+    network_mode: service:gatekeeper
+    {%- endif %}
+    command:
+      - odoo
+      - --limit-memory-soft=0
+      {%- if odoo_version >= 10 %}
+      - --limit-time-real-cron=9999999
+      {%- endif %}
+      - --limit-time-real=9999999
+      - --workers=0
+      {%- if odoo_version == 9 %}
+      - --dev
+      {%- elif odoo_version >= 10 and odoo_version < 19 %}
+      - --dev=reload,qweb,werkzeug,xml
+      {%- else %}
+      - --dev=reload,qweb,werkzeug,xml,access
+      {%- endif %}
+  devel-setup:
+    profiles: ["devel-setup"]
+    extends: odoo
+    entrypoint: autoaggregate
+    network_mode: host
+    environment:
+      DEPTH_DEFAULT: 100
+      # XXX Export these variables before running setup to own the files
+      UID: "${DOODBA_GITAGGREGATE_UID:-1000}"
+      GID: "${DOODBA_GITAGGREGATE_GID:-1000}"
+      UMASK: "$DOODBA_UMASK"
+      # The customer's Odoo.sh repository and branch (repos.yaml); the Coder git
+      # delegation variables come from the odoo service
+      ODOO_SH_REPOSITORY: "${ODOO_SH_REPOSITORY}"
+      ODOO_SH_BRANCH: "${ODOO_SH_BRANCH}"
+    depends_on: !override []
+    user: root
+    volumes: !override
+      - ./odoo/custom/src:/opt/odoo/custom/src:rw,z
+      - ${CODER_BINARY:-/usr/bin/env}:${CODER_BINARY:-/usr/bin/env}:ro
+  {%- if whitelisted_hosts %}
+  gatekeeper:
+    extends:
+      file: common.yaml
+      service: gatekeeper
+    {%- if domain_spec %}
+    hostname: {{ macros.first_main_domain(domain_spec)|tojson }}
+    {%- endif %}
+    environment:
+      REFRESH_INTERVAL: 300
+      ALLOWED_HOSTS: >-
+        {{ whitelisted_hosts|join(' ') }}
+    networks:
+      default:
+      public:
+  {%- endif %}
+  {% if postgres_version -%}
+  db:
+    extends:
+      file: common.yaml
+      service: db
+    environment:
+      POSTGRES_DB: *dbname
+      POSTGRES_PASSWORD: odoopassword
+  {%- endif %}
+
+  pgweb:
+    image: docker.io/sosedoff/pgweb
+    networks: *public
+    ports:
+      - "127.0.0.1:${PORT_PREFIX:-{{ macros.version_major(odoo_version) -}} }081:8081"
+    environment:
+      PGWEB_DATABASE_URL: postgres://{{ postgres_username }}:odoopassword@db:5432/devel?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+
+  smtp:
+    extends:
+      file: common.yaml
+      service: smtpfake
+    networks: *public
+    ports:
+      - "127.0.0.1:${PORT_PREFIX:-{{ macros.version_major(odoo_version) -}} }025:8025"
+
+  wdb:
+    image: docker.io/kozea/wdb
+{%- if whitelisted_hosts %}
+    networks:
+      default:
+        aliases:
+          - wdb_internal
+      public:
+{%- else %}
+    networks: *public
+{%- endif %}
+    ports:
+      - "127.0.0.1:${PORT_PREFIX:-{{ macros.version_major(odoo_version) -}} }984:1984"
+    # HACK https://github.com/Kozea/wdb/issues/136
+    init: true
+networks:
+  default:
+    internal: ${DOODBA_NETWORK_INTERNAL-true}
+  public:
+
+volumes:
+  filestore:
+  db:
